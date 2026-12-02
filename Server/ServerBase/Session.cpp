@@ -109,8 +109,6 @@ void Session::Start()
 
 void Session::PostRecv()
 {
-	std::cout << "[Session] PostRecv() submitted\n";
-
 	DWORD flags = 0;
 	WSABUF wsaBuf[2];
 	m_recvRingBuffer.GetRecvWsaBuf(wsaBuf);
@@ -232,7 +230,6 @@ void Session::OnRecv_v2(DWORD numOfByptes)
 	feature_extraction::NetworkEvent event = MakeNetworkEvent(feature_extraction::NetworkEventType::RecvCompleted);
 	event.bytes_transferred = static_cast<uint32>(numOfByptes);
 	NotifyNetworkEvent(event);
-	m_recvRingBuffer.DebugPrint();
 
 	ParsePackets();
 
@@ -283,7 +280,6 @@ void Session::OnSend(DWORD numOfBytes)
 
 void Session::OnSend2(DWORD numOfBytes, IocpEvent* pEvent)
 {
-	std::cout << "[OnSend2] Sent " << numOfBytes << " bytes to client." << std::endl;
 	m_ullPendingBytes.fetch_sub(numOfBytes);
 
 	// 인공지능 특징 추출 이벤트를 기록한다.

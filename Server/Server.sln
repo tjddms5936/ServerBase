@@ -9,6 +9,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "DummyClient", "DummyClient\
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "ServerBase", "ServerBase\ServerBase.vcxproj", "{F0206019-49F2-40DF-A16A-73C8A62D43DE}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "BenchmarkClient", "BenchmarkClient\BenchmarkClient.vcxproj", "{2B7C0AB6-66C4-4BF7-8B0F-3E5B89C90D2E}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -41,6 +43,12 @@ Global
 		{F0206019-49F2-40DF-A16A-73C8A62D43DE}.Release|x64.Build.0 = Release|x64
 		{F0206019-49F2-40DF-A16A-73C8A62D43DE}.Release|x86.ActiveCfg = Release|Win32
 		{F0206019-49F2-40DF-A16A-73C8A62D43DE}.Release|x86.Build.0 = Release|Win32
+		{2B7C0AB6-66C4-4BF7-8B0F-3E5B89C90D2E}.Debug|x64.ActiveCfg = Debug|x64
+		{2B7C0AB6-66C4-4BF7-8B0F-3E5B89C90D2E}.Debug|x64.Build.0 = Debug|x64
+		{2B7C0AB6-66C4-4BF7-8B0F-3E5B89C90D2E}.Debug|x86.ActiveCfg = Debug|x64
+		{2B7C0AB6-66C4-4BF7-8B0F-3E5B89C90D2E}.Release|x64.ActiveCfg = Release|x64
+		{2B7C0AB6-66C4-4BF7-8B0F-3E5B89C90D2E}.Release|x64.Build.0 = Release|x64
+		{2B7C0AB6-66C4-4BF7-8B0F-3E5B89C90D2E}.Release|x86.ActiveCfg = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
