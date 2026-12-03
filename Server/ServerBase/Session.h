@@ -78,6 +78,9 @@ private:
 	shared_ptr<feature_extraction::INetworkEventObserver> m_NetworkEventObserver;
 	mutable mutex m_socketCloseLock;
 	RingRecvBuffer m_recvRingBuffer;
+	// 링 끝을 넘는 프레임에만 세션별 임시 버퍼를 할당하고 같은 세션에서 재사용한다.
+	std::unique_ptr<char[]> m_wrappedPacket;
+	std::size_t m_wrappedPacketCapacity = 0;
 	unique_ptr<char[]> m_acceptBuffer; // AcceptEx 전용 버퍼.
 
 	SessionType m_SessionType;

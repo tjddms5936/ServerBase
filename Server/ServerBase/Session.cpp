@@ -570,13 +570,19 @@ void Session::RetryRecv()
 
 void Session::ParsePackets()
 {
+	static_assert(sizeof(PacketHeader) == 2 * sizeof(int32));
+
 	while (true)
 	{
-		if (m_recvRingBuffer.GetUseSize() < sizeof(PacketHeader))
+		ullong contiguousBytes = 0;
+		const char* packetData = m_recvRingBuffer.Peek(contiguousBytes);
+		if (!packetData)
 			break;
 
 		PacketHeader header;
-		if (!m_recvRingBuffer.PeekCopy(reinterpret_cast<char*>(&header), sizeof(PacketHeader)))
+		if (contiguousBytes >= sizeof(PacketHeader))
+			std::memcpy(&header, packetData, sizeof(PacketHeader));
+		else if (!m_recvRingBuffer.PeekCopy(reinterpret_cast<char*>(&header), sizeof(PacketHeader)))
 			break;
 
 		header.pkgID = ntohl(header.pkgID);
@@ -608,44 +614,44 @@ void Session::ParsePackets()
 			CloseSocket();
 			return;
 		}
-		if (m_recvRingBuffer.GetUseSize() < header.pkgSize)
-			break;
 
-		std::vector<char> packet(header.pkgSize);
-		m_recvRingBuffer.Read(packet.data(), header.pkgSize);
-
-		InputMemoryStream PacketStream(reinterpret_cast<uint8*>(packet.data()), packet.size());
-
-		PacketHeader parsedHeader;
-		if (!PacketStream.DeSerialize(parsedHeader.pkgID, parsedHeader.pkgSize))
+		const auto frameSize = static_cast<std::size_t>(header.pkgSize);
+		// 연속 프레임은 링 버퍼에서 바로 읽고, 경계를 넘는 프레임만 임시 버퍼에 복사한다.
+		if (contiguousBytes < frameSize)
 		{
-			// 인공지능 특징 추출 이벤트를 기록한다.
-			feature_extraction::NetworkEvent event = MakeNetworkEvent(feature_extraction::NetworkEventType::ProtocolError);
-			event.packet_size = static_cast<int32>(packet.size());
-			event.error_message = "failed to deserialize packet header";
-			NotifyNetworkEvent(event);
+			if (m_recvRingBuffer.GetUseSize() < frameSize)
+				break;
 
-			std::cerr << "[Error] Failed to deserialize packet header\n";
-			CloseSocket();
-			return;
+			if (m_wrappedPacketCapacity < frameSize)
+			{
+				m_wrappedPacket.reset(new char[frameSize]);
+				m_wrappedPacketCapacity = frameSize;
+			}
+			if (!m_recvRingBuffer.PeekCopy(m_wrappedPacket.get(), frameSize))
+				break;
+			packetData = m_wrappedPacket.get();
 		}
 
+		// 이미 읽은 헤더를 재사용하고 스트림에는 이 프레임의 본문만 넘긴다.
+		InputMemoryStream PacketStream(reinterpret_cast<const uint8*>(packetData) + sizeof(PacketHeader),
+			frameSize - sizeof(PacketHeader));
+
 		// enum 변환으로 큰 ID가 기존 ID로 잘려 들어가지 않도록 먼저 범위를 확인한다.
-		if (parsedHeader.pkgID < 0 || parsedHeader.pkgID > std::numeric_limits<uint16>::max())
+		if (header.pkgID < 0 || header.pkgID > std::numeric_limits<uint16>::max())
 		{
-			ReportProtocolError("packet id out of range", 0, parsedHeader.pkgID, parsedHeader.pkgSize);
+			ReportProtocolError("packet id out of range", 0, header.pkgID, header.pkgSize);
 			CloseSocket();
 			return;
 		}
 
 		// 인공지능 특징 추출 이벤트를 기록한다.
 		feature_extraction::NetworkEvent packetEvent = MakeNetworkEvent(feature_extraction::NetworkEventType::PacketParsed);
-		packetEvent.packet_id = parsedHeader.pkgID;
-		packetEvent.packet_size = parsedHeader.pkgSize;
-		packetEvent.payload_size = parsedHeader.pkgSize - static_cast<int32>(sizeof(PacketHeader));
+		packetEvent.packet_id = header.pkgID;
+		packetEvent.packet_size = header.pkgSize;
+		packetEvent.payload_size = header.pkgSize - static_cast<int32>(sizeof(PacketHeader));
 		NotifyNetworkEvent(packetEvent);
 
-		OnPacketReceived(static_cast<PACKET_NUMBER>(parsedHeader.pkgID), parsedHeader.pkgSize, PacketStream);
+		OnPacketReceived(static_cast<PACKET_NUMBER>(header.pkgID), header.pkgSize, PacketStream);
 
 		if (m_socket == INVALID_SOCKET)
 			return;
@@ -654,9 +660,9 @@ void Session::ParsePackets()
 		{
 			// 인공지능 특징 추출 이벤트를 기록한다.
 			feature_extraction::NetworkEvent event = MakeNetworkEvent(feature_extraction::NetworkEventType::ProtocolError);
-			event.packet_id = parsedHeader.pkgID;
-			event.packet_size = parsedHeader.pkgSize;
-			event.payload_size = parsedHeader.pkgSize - static_cast<int32>(sizeof(PacketHeader));
+			event.packet_id = header.pkgID;
+			event.packet_size = header.pkgSize;
+			event.payload_size = header.pkgSize - static_cast<int32>(sizeof(PacketHeader));
 			event.error_message = "packet payload has trailing bytes";
 			NotifyNetworkEvent(event);
 
@@ -664,6 +670,9 @@ void Session::ParsePackets()
 			CloseSocket();
 			return;
 		}
+
+		// 스트림이 링 버퍼를 참조할 수 있으므로 동기 패킷 처리가 끝난 뒤 읽기 위치를 이동한다.
+		m_recvRingBuffer.CommitRead(frameSize);
 	}
 }
 
