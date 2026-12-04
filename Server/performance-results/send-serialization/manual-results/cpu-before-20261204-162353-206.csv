@@ -1,0 +1,2 @@
+﻿"variant","server_pid","measure_seconds","cpu_interval_wall_ms","target_requests_per_sec","submitted_per_sec","valid_responses","failed_requests","missed_schedule","missed_no_idle","server_cpu_ms","server_cpu_us_per_packet","benchmark_json"
+"before","21424","30","30083.825","5000","4999.766667","149993","0","7","0","3281.25","21.876021","cpu-before-20261204-162353-206.json"

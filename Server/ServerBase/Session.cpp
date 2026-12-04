@@ -383,36 +383,27 @@ void Session::SendPacket(IIocpPacket* packet)
 		return;
 	}
 
-	OutputMemoryStream payloadStream;
-	packet->SerializePayload(payloadStream);
-
-	if (payloadStream.GetBuffer().size() >= (std::numeric_limits<int32>::max() - sizeof(PacketHeader)))
+	const auto payloadSize = packet->GetSerializedPayloadSize();
+	constexpr auto maxPayload = static_cast<std::size_t>(std::numeric_limits<int32>::max()) - sizeof(PacketHeader);
+	if (payloadSize >= maxPayload)
 		throw std::length_error("payloadStream length over int32_Maximum");
 
-	PacketHeader header;
-	header.pkgID = packet->PkgHeader.pkgID;
-	header.pkgSize = static_cast<int32>(sizeof(PacketHeader)) + static_cast<int32>(payloadStream.GetBuffer().size());
-	
-	OutputMemoryStream headerStream;
-	headerStream.Serialize(header.pkgID, header.pkgSize);
-
-	shared_ptr<SendBuffer> hdr = m_SendPool.alloc(headerStream.GetBuffer().size());
-	memcpy(hdr->writable(), headerStream.GetBuffer().data(), headerStream.GetBuffer().size());
-	hdr->commit(headerStream.GetBuffer().size());
-
-	const vector<uint8>& payloadData = payloadStream.GetBuffer();
-	shared_ptr<SendBuffer> body = m_SendPool.alloc(payloadData.size());
-	memcpy(body->writable(), payloadData.data(), payloadData.size());
-	body->commit(payloadData.size());
+	const auto frameSize = sizeof(PacketHeader) + payloadSize;
+	auto sendBuffer = m_SendPool.alloc(frameSize);
+	// 슬랩에서 확보한 프레임 구간에 헤더와 본문을 이어서 직렬화한다.
+	OutputMemoryStream stream(sendBuffer->writable(), frameSize);
+	stream.Serialize(packet->PkgHeader.pkgID, static_cast<int32>(frameSize));
+	packet->SerializePayload(stream);
+	if (stream.GetSize() != frameSize)
+		throw std::length_error("serialized payload size does not match the packet length");
+	sendBuffer->commit(frameSize);
 
 	stSendItem stItem{};
-	stItem.bufs[0].buf = hdr->data();
-	stItem.bufs[0].len = static_cast<ULONG>(hdr->size());
-	stItem.bufs[1].buf = body->data();
-	stItem.bufs[1].len = static_cast<ULONG>(body->size());
-	stItem.bufCount = 2;
-	stItem.keep1 = hdr;
-	stItem.keep2 = body;
+	stItem.bufs[0].buf = sendBuffer->data();
+	stItem.bufs[0].len = static_cast<ULONG>(sendBuffer->size());
+	stItem.bufCount = 1;
+	// 비동기 송신이 끝날 때까지 송신 항목이 버퍼와 슬랩을 소유한다.
+	stItem.keep1 = move(sendBuffer);
 
 	enqueueSend(move(stItem));
 }

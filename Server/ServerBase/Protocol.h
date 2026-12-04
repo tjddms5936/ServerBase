@@ -19,6 +19,8 @@ struct PacketHeader
 struct IIocpPacket
 {
 	virtual ~IIocpPacket() = default;
+	// SerializePayload가 기록할 본문의 바이트 수를 반환한다.
+	virtual std::size_t GetSerializedPayloadSize() const = 0;
 	virtual void SerializePayload(OutputMemoryStream& stream) = 0; // 페이로드만 직렬화
 	virtual bool DeSerializePayload(InputMemoryStream& stream) = 0; // 페이로드만 역직렬화
 	virtual shared_ptr<IIocpPacket> Clone() const = 0;
@@ -35,6 +37,11 @@ struct CP_CHAT : IIocpPacket
 
 		data.clear();
 		data2 = 0;
+	}
+
+	std::size_t GetSerializedPayloadSize() const override
+	{
+		return OutputMemoryStream::GetSerializedStringSize(data) + sizeof(data2);
 	}
 
 	void SerializePayload(OutputMemoryStream& stream) override
@@ -64,6 +71,11 @@ struct SP_CHAT : IIocpPacket
 		PkgHeader.pkgSize = 0;
 
 		data.clear();
+	}
+
+	std::size_t GetSerializedPayloadSize() const override
+	{
+		return OutputMemoryStream::GetSerializedStringSize(data);
 	}
 
 	void SerializePayload(OutputMemoryStream& stream) override
