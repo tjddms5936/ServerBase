@@ -1,5 +1,0 @@
-mode,variant,runs,connections,request_frame_bytes,warmup_seconds,duration_seconds,target_rps,median_submitted_rps,median_valid_rps,min_valid_rps,max_valid_rps,median_p99_ms,submission_schedule_misses,no_idle_connection_misses,failed_requests
-open,before,3,16,270,3,5,1000,999.6,999.6,998.8,1000.0,0.22,8,0,0
-open,after,3,16,270,3,5,1000,999.8,999.8,999.6,999.8,0.26,4,0,0
-closed,before,3,16,270,3,5,,,215153.8,212213.0,215591.6,0.27,,,0
-closed,after,3,16,270,3,5,,,224552.0,210198.8,251969.4,0.25,,,0
