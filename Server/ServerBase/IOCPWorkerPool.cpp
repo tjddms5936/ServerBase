@@ -2,6 +2,15 @@
 #include "IOCPWorkerPool.h"
 #include "Session.h"
 
+#include <array>
+
+// 1은 단건, 0은 큐 교환, 그 외 값은 한 번에 꺼낼 최대 개수다.
+#ifndef IOCP_WORKER_QUEUE_BATCH_SIZE
+#define IOCP_WORKER_QUEUE_BATCH_SIZE 1
+#endif
+static_assert(IOCP_WORKER_QUEUE_BATCH_SIZE >= 0 && IOCP_WORKER_QUEUE_BATCH_SIZE <= 1024,
+    "WorkerQueueBatchSize must be between 0 and 1024");
+
 thread_local int32 g_i32CurrentLogicWorkerID = -1;
 
 IOCPWorkerPool::IOCPWorkerPool(IocpCore* pCore, int32 i32IoThreadCnt, int32 i32LogicThreadCount) :
@@ -46,6 +55,14 @@ void IOCPWorkerPool::Start()
 
 	std::cout << "[IOCPWorkerPool] Started with " << m_i32LogicThreadCount << " Logic threads.\n";
 	std::cout << "[IOCPWorkerPool] Started with " << m_i32IoThreadCount << " IO threads.\n";
+#if IOCP_WORKER_QUEUE_BATCH_SIZE == 0
+	std::cout << "[IOCPWorkerPool] Logic queue mode: swap\n";
+#elif IOCP_WORKER_QUEUE_BATCH_SIZE == 1
+	std::cout << "[IOCPWorkerPool] Logic queue mode: single\n";
+#else
+	std::cout << "[IOCPWorkerPool] Logic queue mode: batch (max "
+		<< IOCP_WORKER_QUEUE_BATCH_SIZE << ")\n";
+#endif
 }
 
 void IOCPWorkerPool::Stop()
@@ -124,10 +141,17 @@ void IOCPWorkerPool::LogicWorkerThreadLoop(int32 i32_LogicWorkerID)
 {
 	g_i32CurrentLogicWorkerID = i32_LogicWorkerID;
 	auto& queue = *m_vWorkerQueues[i32_LogicWorkerID];
+#if IOCP_WORKER_QUEUE_BATCH_SIZE == 0
+	deque<stIocpCompletion> local;
+#else
+	std::array<stIocpCompletion, IOCP_WORKER_QUEUE_BATCH_SIZE> local;
+#endif
 
 	while (true)
 	{
-		stIocpCompletion completion;
+#if IOCP_WORKER_QUEUE_BATCH_SIZE != 0
+		std::size_t count = 0;
+#endif
 		{
 			unique_lock<mutex> lock(queue.m_mutex);
 			if (queue.dqPending.empty())
@@ -141,12 +165,32 @@ void IOCPWorkerPool::LogicWorkerThreadLoop(int32 i32_LogicWorkerID)
 				break;
 
 			queue.m_processing = true;
-			completion = queue.dqPending.front();
-			queue.dqPending.pop_front();
+#if IOCP_WORKER_QUEUE_BATCH_SIZE == 0
+			// 직전 로컬 큐를 모두 처리했으므로 빈 큐와 공유 큐를 교환한다.
+			local.swap(queue.dqPending);
+#else
+			count = std::min(local.size(), queue.dqPending.size());
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				local[i] = queue.dqPending.front();
+				queue.dqPending.pop_front();
+			}
+#endif
 		}
-		DispatchOrForward(i32_LogicWorkerID, completion.pEvent, completion.dwBytes);
-	}
 
+		// 핸들러 실행과 다른 워커로의 전달은 큐 락을 푼 뒤 FIFO 순서로 진행한다.
+#if IOCP_WORKER_QUEUE_BATCH_SIZE == 0
+		while (!local.empty())
+		{
+			const auto completion = local.front();
+			local.pop_front();
+			DispatchOrForward(i32_LogicWorkerID, completion.pEvent, completion.dwBytes);
+		}
+#else
+		for (std::size_t i = 0; i < count; ++i)
+			DispatchOrForward(i32_LogicWorkerID, local[i].pEvent, local[i].dwBytes);
+#endif
+	}
 	g_i32CurrentLogicWorkerID = -1;
 	std::cout << "[IOCPWorker] Logic thread Exit.\n";
 }

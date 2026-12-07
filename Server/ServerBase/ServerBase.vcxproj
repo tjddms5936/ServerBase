@@ -200,7 +200,9 @@
     </ClCompile>
     <ClCompile Include="CoreGlobal.cpp" />
     <ClCompile Include="IocpCore.cpp" />
-    <ClCompile Include="IOCPWorkerPool.cpp" />
+    <ClCompile Include="IOCPWorkerPool.cpp">
+      <PreprocessorDefinitions Condition="'$(WorkerQueueBatchSize)' != ''">IOCP_WORKER_QUEUE_BATCH_SIZE=$(WorkerQueueBatchSize);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="Listener.cpp" />
     <ClCompile Include="MemoryStream.cpp" />
     <ClCompile Include="NetApp.cpp" />
