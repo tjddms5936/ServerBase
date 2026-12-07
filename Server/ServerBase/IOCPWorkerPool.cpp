@@ -25,6 +25,7 @@ int32 IOCPWorkerPool::GetCurrentLogicWorkerID()
 
 void IOCPWorkerPool::Start()
 {
+	m_stopLogicWorkers = false;
 	m_bRunning = true;
 
 	for (int i = 0; i < m_i32LogicThreadCount; ++i)
@@ -49,25 +50,40 @@ void IOCPWorkerPool::Start()
 
 void IOCPWorkerPool::Stop()
 {
-	m_bRunning = false;
+	if (!m_bRunning.exchange(false))
+		return;
 
 	for (int i = 0; i < m_i32IoThreadCount; ++i)
-	{
 		::PostQueuedCompletionStatus(m_pCore->GetHandle(), 0, 0, nullptr);
-	}
-
-	for (auto& queuePtr : m_vWorkerQueues)
-	{
-		auto& queue = *queuePtr;
-		unique_lock<mutex> lock(queue.m_mutex);
-		queue.m_cv.notify_all();
-	}
 
 	for (auto& t : m_vIoThreads)
 	{
 		if (t.joinable())
 			t.join();
 	}
+
+	// I/O 생산을 끝낸 뒤 공유 큐와 각 워커의 로컬 작업이 모두 비었는지 함께 확인한다.
+	// 모든 큐 락을 잡은 상태에서 확인하므로 워커 간 전달도 빠뜨리지 않는다.
+	vector<unique_lock<mutex>> locks;
+	locks.reserve(m_vWorkerQueues.size());
+	while (true)
+	{
+		for (const auto& queue : m_vWorkerQueues)
+			locks.emplace_back(queue->m_mutex);
+
+		const bool drained = std::all_of(m_vWorkerQueues.begin(), m_vWorkerQueues.end(),
+			[](const auto& queue) { return queue->dqPending.empty() && !queue->m_processing; });
+		if (drained)
+			m_stopLogicWorkers = true;
+		locks.clear();
+		if (drained)
+			break;
+
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+
+	for (const auto& queue : m_vWorkerQueues)
+		queue->m_cv.notify_one();
 
 	for (auto& t : m_vLogicThreads)
 	{
@@ -106,44 +122,33 @@ void IOCPWorkerPool::IoWorkerThreadLoop(int32 i32_IoWorkerID)
 
 void IOCPWorkerPool::LogicWorkerThreadLoop(int32 i32_LogicWorkerID)
 {
-	constexpr uint32 IocpPollTimeoutMs = 10;
 	g_i32CurrentLogicWorkerID = i32_LogicWorkerID;
+	auto& queue = *m_vWorkerQueues[i32_LogicWorkerID];
 
-	while (m_bRunning)
+	while (true)
 	{
 		stIocpCompletion completion;
-		if (!WaitPopLocal(i32_LogicWorkerID, completion))
-			continue;
+		{
+			unique_lock<mutex> lock(queue.m_mutex);
+			if (queue.dqPending.empty())
+			{
+				queue.m_processing = false;
+				queue.m_cv.wait(lock, [this, &queue] {
+					return m_stopLogicWorkers || !queue.dqPending.empty();
+				});
+			}
+			if (queue.dqPending.empty())
+				break;
 
-		DispatchOrForward(i32_LogicWorkerID, completion.pEvent, completion.dwBytes);
-	}
-
-	stIocpCompletion completion;
-	while (WaitPopLocal(i32_LogicWorkerID, completion))
-	{
+			queue.m_processing = true;
+			completion = queue.dqPending.front();
+			queue.dqPending.pop_front();
+		}
 		DispatchOrForward(i32_LogicWorkerID, completion.pEvent, completion.dwBytes);
 	}
 
 	g_i32CurrentLogicWorkerID = -1;
 	std::cout << "[IOCPWorker] Logic thread Exit.\n";
-}
-
-bool IOCPWorkerPool::WaitPopLocal(int32 _i32WorkerID, stIocpCompletion& outItem)
-{
-	stWorkerQueue& queue = *m_vWorkerQueues[_i32WorkerID];
-	
-	unique_lock<mutex> lock(queue.m_mutex);
-	queue.m_cv.wait(lock, [this, &queue]()
-		{
-			return !m_bRunning || !queue.dqPending.empty();
-		});
-
-	if (queue.dqPending.empty())
-		return false;
-
-	outItem = queue.dqPending.front();
-	queue.dqPending.pop_front();
-	return true;
 }
 
 void IOCPWorkerPool::EnqueueToWorker(int32 _i32WorkerID, IocpEvent* _pEvent, DWORD _dwNumOfBytes)
